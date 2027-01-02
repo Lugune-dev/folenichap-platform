@@ -63,13 +63,15 @@ public final class TenantDtos {
 
     public record TenantSummary(UUID id, String businessName, String slug, String email, String phone,
                                 String plan, String status, Instant trialEndsAt, Instant currentPeriodEndsAt,
-                                int smsCredits, Instant createdAt, long ticketsLast30d, long staffCount) {}
+                                int smsCredits, Instant createdAt, long ticketsLast30d, long staffCount,
+                                String businessCategory, String ownerName, long branchCount, long messagesSent30d,
+                                Instant lastActivityAt) {}
 
-    public record TenantStatusUpdate(@NotNull SubscriptionStatus status) {}
+    public record TenantStatusUpdate(@NotNull SubscriptionStatus status, @Size(max = 300) String reason) {}
 
     public record TenantPlanUpdate(@NotNull SubscriptionPlan plan) {}
 
-    public record TrialExtension(@Min(1) int days) {}
+    public record TrialExtension(@Min(1) @jakarta.validation.constraints.Max(365) int days) {}
 
     public record CreditTopUp(@Min(1) int credits) {}
 

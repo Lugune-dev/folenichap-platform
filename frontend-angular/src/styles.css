@@ -142,6 +142,14 @@
   .option.selected { @apply border-brand-600 bg-brand-50/60 dark:border-brand-500 dark:bg-brand-500/10; }
 
   .skeleton { @apply animate-pulse rounded-lg bg-ink-100; }
+
+  /* Text link whose underline grows from the left on hover / keyboard focus */
+  .link-u {
+    background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat;
+    background-position: 0 100%; background-size: 0% 1.5px; padding-bottom: 2px;
+    transition: background-size .3s cubic-bezier(.2,.8,.2,1), color .2s ease;
+  }
+  .link-u:hover, .link-u:focus-visible { background-size: 100% 1.5px; }
   .kbd { @apply rounded-md border border-ink-200 bg-surface px-1.5 py-0.5 font-mono text-2xs text-ink-600 shadow-sm; }
 }
 

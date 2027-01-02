@@ -35,7 +35,15 @@ export const routes: Routes = [
 
   // Platform owner
   { path: 'super', canActivate: [roleGuard('SUPER_ADMIN')],
-    loadComponent: () => import('./features/super-admin/super-dashboard.component').then(m => m.SuperDashboardComponent) },
+    loadComponent: () => import('./features/super-admin/super-shell.component').then(m => m.SuperShellComponent),
+    children: [
+      { path: '', pathMatch: 'full', redirectTo: 'overview' },
+      { path: 'overview', title: 'Muhtasari · Super admin', loadComponent: () => import('./features/super-admin/overview.component').then(m => m.SuperOverviewComponent) },
+      { path: 'tenants', title: 'Biashara · Super admin', loadComponent: () => import('./features/super-admin/tenants.component').then(m => m.SuperTenantsComponent) },
+      { path: 'tenants/:id', title: 'Biashara · Super admin', loadComponent: () => import('./features/super-admin/tenant-detail.component').then(m => m.SuperTenantDetailComponent) },
+      { path: 'credits', title: 'Credit · Super admin', loadComponent: () => import('./features/super-admin/credits.component').then(m => m.SuperCreditsComponent) },
+      { path: 'activity', title: 'Kumbukumbu · Super admin', loadComponent: () => import('./features/super-admin/activity.component').then(m => m.SuperActivityComponent) }
+    ] },
 
   { path: '**', redirectTo: '' }
 ];

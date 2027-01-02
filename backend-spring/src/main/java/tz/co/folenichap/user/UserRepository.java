@@ -23,5 +23,7 @@ public interface UserRepository extends JpaRepository<AppUser, UUID> {
 
     boolean existsByRole(Role role);
 
+    Optional<AppUser> findFirstByRoleOrderByCreatedAtAsc(Role role);
+
     Optional<AppUser> findFirstByTenantIdAndRoleOrderByCreatedAtAsc(UUID tenantId, Role role);
 }

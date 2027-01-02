@@ -27,7 +27,8 @@ public record AppProperties(
     public record Security(String jwtSecret, int accessTokenMinutes, int refreshTokenDays, boolean refreshCookieSecure,
                            boolean apiDocsEnabled) {}
 
-    public record Bootstrap(String superAdminEmail, String superAdminPassword, String superAdminName) {}
+    public record Bootstrap(String superAdminEmail, String superAdminPassword, String superAdminName,
+                            boolean superAdminResetPassword) {}
 
     public record Plans(BigDecimal starterPrice, BigDecimal proPrice, int proMonthlyCredits) {}
 

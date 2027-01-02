@@ -39,6 +39,7 @@ openssl rand -hex 24   # PAYMENT_WEBHOOK_SECRET (Render only)
 | `CORS_ALLOWED_ORIGINS` | same as `PUBLIC_BASE_URL` |
 | `PROXY_SHARED_SECRET` | secret from step 2 |
 | `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` | your platform-owner login (strong password) |
+| `SUPER_ADMIN_RESET_PASSWORD` | `false`. The super admin is created only on first start; to change its password later, set the new `SUPER_ADMIN_PASSWORD` **and** this to `true`, redeploy, log in, then set it back to `false` |
 | `PAYMENT_WEBHOOK_SECRET` | secret from step 2 |
 
 3. Wait for the first deploy (the Docker build takes a few minutes). Check

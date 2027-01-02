@@ -58,11 +58,14 @@ public class PaymentService {
     private final AppProperties props;
     private final AuditService audit;
     private final TransactionTemplate tx;
+    private final tz.co.folenichap.tenant.CreditService credits;
 
     public PaymentService(PaymentRepository payments, QueueTicketRepository tickets, ServiceRepository services,
                           TenantRepository tenants, TicketService ticketService, PaymentGateway gateway,
                           WebhookSecurity webhookSecurity, JdbcTemplate jdbc, ObjectMapper mapper,
-                          AppProperties props, AuditService audit, PlatformTransactionManager txManager) {
+                          AppProperties props, AuditService audit, PlatformTransactionManager txManager,
+                          tz.co.folenichap.tenant.CreditService credits) {
+        this.credits = credits;
         this.payments = payments;
         this.tickets = tickets;
         this.services = services;
@@ -285,7 +288,14 @@ public class PaymentService {
         t.setSubscriptionStatus(SubscriptionStatus.ACTIVE);
         t.setCurrentPeriodEndsAt(base.plus(Duration.ofDays(30)));
         if (plan == SubscriptionPlan.PRO) {
-            t.setSmsCredits(t.getSmsCredits() + props.plans().proMonthlyCredits());
+            // atomic add (Tenant uses @DynamicUpdate, so the entity flush never overwrites this column)
+            int add = props.plans().proMonthlyCredits();
+            Integer balance = jdbc.queryForObject(
+                    "UPDATE tenants SET sms_credits = sms_credits + ? WHERE id = ? RETURNING sms_credits",
+                    Integer.class, add, t.getId());
+            credits.recordApplied(t.getId(), add, balance == null ? add : balance,
+                    tz.co.folenichap.tenant.CreditService.Kind.PLAN_RENEWAL, "Pro plan monthly credits",
+                    p.getExternalReference());
         }
         audit.record(t.getId(), null, "SUBSCRIPTION_PAID", "tenant", t.getId(),
                 Map.of("plan", plan.name(), "amount", p.getAmount()));

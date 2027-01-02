@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tz.co.folenichap.common.ApiException;
 import tz.co.folenichap.common.AuditService;
@@ -17,7 +18,13 @@ import tz.co.folenichap.config.AppProperties;
 import tz.co.folenichap.queue.live.SseBroadcaster;
 import tz.co.folenichap.security.AuthPrincipal;
 import tz.co.folenichap.security.CurrentUser;
-import tz.co.folenichap.tenant.TenantDtos.CreditTopUp;
+import tz.co.folenichap.tenant.SuperDtos.AuditEntry;
+import tz.co.folenichap.tenant.SuperDtos.CreditAdjustRequest;
+import tz.co.folenichap.tenant.SuperDtos.CreditResult;
+import tz.co.folenichap.tenant.SuperDtos.CreditTransaction;
+import tz.co.folenichap.tenant.SuperDtos.CreditsCentre;
+import tz.co.folenichap.tenant.SuperDtos.Overview;
+import tz.co.folenichap.tenant.SuperDtos.TenantDetail;
 import tz.co.folenichap.tenant.TenantDtos.PlatformMetrics;
 import tz.co.folenichap.tenant.TenantDtos.TenantPlanUpdate;
 import tz.co.folenichap.tenant.TenantDtos.TenantStatusUpdate;
@@ -28,11 +35,15 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Platform owner console: approve/suspend/upgrade tenants, MRR and gateway health. */
+/**
+ * Platform owner console: tenant lifecycle, revenue, message credits (with ledger),
+ * platform analytics and the audit trail.
+ */
 @RestController
 @RequestMapping("/api/v1/super")
 @RequiredArgsConstructor
@@ -43,20 +54,16 @@ public class SuperAdminController {
     private final AppProperties props;
     private final SseBroadcaster broadcaster;
     private final AuditService audit;
+    private final SuperAdminQueries queries;
+    private final CreditService credits;
 
-    @GetMapping("/tenants")
-    public List<TenantSummary> tenants() {
-        return jdbc.query("""
-                SELECT t.*,
-                       (SELECT count(*) FROM queue_tickets q WHERE q.tenant_id = t.id
-                          AND q.queue_date >= current_date - 30) AS tickets_30d,
-                       (SELECT count(*) FROM users u WHERE u.tenant_id = t.id AND u.is_active) AS staff
-                FROM tenants t ORDER BY t.created_at DESC
-                """, (rs, i) -> new TenantSummary(rs.getObject("id", UUID.class), rs.getString("business_name"),
-                rs.getString("slug"), rs.getString("email"), rs.getString("phone"), rs.getString("subscription_plan"),
-                rs.getString("subscription_status"), instant(rs.getTimestamp("trial_ends_at")),
-                instant(rs.getTimestamp("current_period_ends_at")), rs.getInt("sms_credits"),
-                instant(rs.getTimestamp("created_at")), rs.getLong("tickets_30d"), rs.getLong("staff")));
+    // ------------------------------------------------------------------ dashboards
+
+    @GetMapping("/overview")
+    public Overview overview() {
+        return new Overview(metrics(), queries.signupsByMonth(), queries.subscriptionRevenueByMonth(),
+                queries.ticketsDaily(null), queries.planMix(), queries.statusMix(), queries.topTenants(5),
+                queries.attention(), queries.creditStats(), queries.activity(null, null, 8));
     }
 
     @GetMapping("/metrics")
@@ -90,7 +97,22 @@ public class SuperAdminController {
         return new PlatformMetrics(num(m, "total"), num(m, "active"), num(m, "trial"), num(m, "suspended"),
                 num(m, "pending"), mrr, (BigDecimal) p.get("collected"), num(q, "today"), num(q, "last30"),
                 num(m, "credits"), broadcaster.connectionCount(), props.payment().gateway(), num(p, "p24"),
-                num(p, "f24"), instant(lastWebhook));
+                num(p, "f24"), SuperAdminQueries.instant(lastWebhook));
+    }
+
+    // ------------------------------------------------------------------ tenants
+
+    @GetMapping("/tenants")
+    public List<TenantSummary> tenants() {
+        return queries.tenants();
+    }
+
+    @GetMapping("/tenants/{id}")
+    public TenantDetail tenant(@PathVariable UUID id) {
+        Tenant t = load(id);
+        return new TenantDetail(queries.tenant(id), t.getBusinessCategory(), t.getTimezone(), t.getDefaultLanguage(),
+                queries.owner(id), queries.usage(id), queries.ticketsDaily(id), queries.branches(id), queries.staff(id),
+                queries.payments(id, 10), credits.recent(id, null, 25), queries.activity(id, null, 25));
     }
 
     @PatchMapping("/tenants/{id}/status")
@@ -98,6 +120,7 @@ public class SuperAdminController {
     public TenantSummary setStatus(@CurrentUser AuthPrincipal admin, @PathVariable UUID id,
                                    @Valid @RequestBody TenantStatusUpdate req) {
         Tenant t = load(id);
+        SubscriptionStatus from = t.getSubscriptionStatus();
         SubscriptionStatus target = req.status();
         if (target == SubscriptionStatus.TRIAL && t.getTrialEndsAt().isBefore(Instant.now())) {
             t.setTrialEndsAt(Instant.now().plus(Duration.ofDays(props.trialDays())));
@@ -106,19 +129,33 @@ public class SuperAdminController {
                 || t.getCurrentPeriodEndsAt().isBefore(Instant.now()))) {
             t.setCurrentPeriodEndsAt(Instant.now().plus(Duration.ofDays(30)));
         }
-        audit.record(t.getId(), admin.userId(), "SUPER_SET_STATUS", "tenant", t.getId(),
-                Map.of("from", t.getSubscriptionStatus().name(), "to", target.name()));
         t.setSubscriptionStatus(target);
-        return summary(t);
+        tenants.saveAndFlush(t);
+        if (target == SubscriptionStatus.SUSPENDED) {
+            // sign out the business's staff immediately (owners may still sign in to pay)
+            jdbc.update("""
+                    UPDATE refresh_tokens SET revoked_at = now()
+                    WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE tenant_id = ? AND role = 'STAFF')
+                    """, id);
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("from", from.name());
+        details.put("to", target.name());
+        if (req.reason() != null && !req.reason().isBlank()) details.put("reason", req.reason().trim());
+        audit.record(t.getId(), admin.userId(), "SUPER_SET_STATUS", "tenant", t.getId(), details);
+        return queries.tenant(id);
     }
 
     @PatchMapping("/tenants/{id}/plan")
     @Transactional
     public TenantSummary setPlan(@CurrentUser AuthPrincipal admin, @PathVariable UUID id, @Valid @RequestBody TenantPlanUpdate req) {
         Tenant t = load(id);
-        audit.record(t.getId(), admin.userId(), "SUPER_SET_PLAN", "tenant", t.getId(), Map.of("plan", req.plan().name()));
+        String from = t.getSubscriptionPlan().name();
         t.setSubscriptionPlan(req.plan());
-        return summary(t);
+        tenants.saveAndFlush(t);
+        audit.record(t.getId(), admin.userId(), "SUPER_SET_PLAN", "tenant", t.getId(),
+                Map.of("from", from, "to", req.plan().name()));
+        return queries.tenant(id);
     }
 
     @PostMapping("/tenants/{id}/extend-trial")
@@ -130,35 +167,53 @@ public class SuperAdminController {
         if (t.getSubscriptionStatus() == SubscriptionStatus.SUSPENDED || t.getSubscriptionStatus() == SubscriptionStatus.PENDING_APPROVAL) {
             t.setSubscriptionStatus(SubscriptionStatus.TRIAL);
         }
-        audit.record(t.getId(), admin.userId(), "SUPER_EXTEND_TRIAL", "tenant", t.getId(), Map.of("days", req.days()));
-        return summary(t);
+        tenants.saveAndFlush(t);
+        audit.record(t.getId(), admin.userId(), "SUPER_EXTEND_TRIAL", "tenant", t.getId(),
+                Map.of("days", req.days(), "trialEndsAt", t.getTrialEndsAt().toString()));
+        return queries.tenant(id);
     }
 
+    // ------------------------------------------------------------------ credits
+
+    /** Add or remove message credits. Every change is written to the credit ledger and the audit log. */
     @PostMapping("/tenants/{id}/credits")
-    @Transactional
-    public TenantSummary addCredits(@CurrentUser AuthPrincipal admin, @PathVariable UUID id, @Valid @RequestBody CreditTopUp req) {
-        Tenant t = load(id);
-        t.setSmsCredits(t.getSmsCredits() + req.credits());
-        audit.record(t.getId(), admin.userId(), "SUPER_ADD_CREDITS", "tenant", t.getId(), Map.of("credits", req.credits()));
-        return summary(t);
+    public CreditResult adjustCredits(@CurrentUser AuthPrincipal admin, @PathVariable UUID id,
+                                      @Valid @RequestBody CreditAdjustRequest req) {
+        CreditService.Kind kind = req.kind() == null ? CreditService.Kind.PURCHASE : req.kind();
+        CreditTransaction tx = credits.adjust(id, req.credits(), kind, req.reason(), req.reference(), admin.userId());
+        return new CreditResult(tx.balanceAfter(), tx);
     }
+
+    @GetMapping("/tenants/{id}/credits")
+    public List<CreditTransaction> tenantCredits(@PathVariable UUID id, @RequestParam(defaultValue = "50") int limit) {
+        load(id);
+        return credits.recent(id, null, limit);
+    }
+
+    @GetMapping("/credits")
+    public CreditsCentre creditsCentre(@RequestParam(required = false) String kind,
+                                       @RequestParam(defaultValue = "100") int limit) {
+        return new CreditsCentre(queries.creditStats(), queries.messagesDaily(), queries.lowBalance(8),
+                credits.recent(null, kind, limit));
+    }
+
+    // ------------------------------------------------------------------ audit
+
+    @GetMapping("/activity")
+    public List<AuditEntry> activity(@RequestParam(required = false) UUID tenantId,
+                                     @RequestParam(required = false) String action,
+                                     @RequestParam(defaultValue = "100") int limit) {
+        return queries.activity(tenantId, action, limit);
+    }
+
+    // ------------------------------------------------------------------ helpers
 
     private Tenant load(UUID id) {
         return tenants.findById(id).orElseThrow(() -> ApiException.notFound("Tenant"));
     }
 
-    private TenantSummary summary(Tenant t) {
-        return new TenantSummary(t.getId(), t.getBusinessName(), t.getSlug(), t.getEmail(), t.getPhone(),
-                t.getSubscriptionPlan().name(), t.getSubscriptionStatus().name(), t.getTrialEndsAt(),
-                t.getCurrentPeriodEndsAt(), t.getSmsCredits(), t.getCreatedAt(), 0, 0);
-    }
-
     private static long num(Map<String, Object> m, String k) {
         Object v = m.get(k);
         return v == null ? 0 : ((Number) v).longValue();
-    }
-
-    private static Instant instant(Timestamp ts) {
-        return ts == null ? null : ts.toInstant();
     }
 }

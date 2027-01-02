@@ -16,6 +16,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "tenants")
+@org.hibernate.annotations.DynamicUpdate // never overwrite sms_credits changed concurrently by atomic SQL updates
 @Getter
 @Setter
 public class Tenant {

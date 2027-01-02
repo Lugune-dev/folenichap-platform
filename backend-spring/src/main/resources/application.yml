@@ -131,6 +131,9 @@ foleni:
     super-admin-email: ${SUPER_ADMIN_EMAIL:}
     super-admin-password: ${SUPER_ADMIN_PASSWORD:}
     super-admin-name: ${SUPER_ADMIN_NAME:Platform Owner}
+    # true = on start, overwrite the existing super admin's password with SUPER_ADMIN_PASSWORD.
+    # Turn it back to false after one successful login.
+    super-admin-reset-password: ${SUPER_ADMIN_RESET_PASSWORD:false}
   # Set only when the API is reached through a proxy that can't be identified by IP (Vercel -> Render).
   # The proxy must send the same value in X-Proxy-Secret. Empty = off (VPS + nginx).
   proxy:
@@ -138,8 +141,10 @@ foleni:
   trial-days: 14
   require-tenant-approval: ${REQUIRE_TENANT_APPROVAL:false}
   plans:
-    starter-price: 35000
-    pro-price: 75000
+    # TZS per month (launch prices). Override on the server with STARTER_PRICE / PRO_PRICE.
+    # Keep frontend-angular/src/app/core/plans.ts in sync for the prices shown on screen.
+    starter-price: ${STARTER_PRICE:10000}
+    pro-price: ${PRO_PRICE:25000}
     pro-monthly-credits: 300
   sse:
     redis-relay: ${FOLENI_SSE_REDIS_RELAY:false}

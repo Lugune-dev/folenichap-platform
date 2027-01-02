@@ -56,7 +56,7 @@ atomically, so it is sent only once per ticket.
 
 ### Plans (enforced server-side)
 
-| | Starter (TZS 35,000) | Pro (TZS 75,000) |
+| | Starter (TZS 10,000) | Pro (TZS 25,000) |
 |---|---|---|
 | Branches | 1 | 3 |
 | Counters / agents | 3 | unlimited |

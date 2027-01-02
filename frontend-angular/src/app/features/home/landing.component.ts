@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, OnInit, afterNextRender, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, afterNextRender, computed, inject, signal } from '@angular/core';
 import { ViewportScroller } from '@angular/common';
 import { DomSanitizer } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import * as QRCode from 'qrcode';
 import { I18nService } from '../../core/i18n.service';
+import { planPrice } from '../../core/plans';
 import { IconComponent } from '../../shared/icon.component';
 import { LangSwitchComponent } from '../../shared/lang-switch.component';
 import { ThemeToggleComponent } from '../../shared/theme-toggle.component';
@@ -68,50 +69,86 @@ const CONTACT = {
     .float { animation: floaty 6s ease-in-out infinite; }
     .float-2 { animation: floaty 7s ease-in-out -2s infinite; }
     @keyframes floaty { 0%,100% { translate: 0 0; } 50% { translate: 0 -.5em; } }
+    /* Navbar links: colour lift + underline that slides in from the left on hover / focus / current section */
+    .nav-u { position: relative; display: inline-flex; align-items: center; padding: .55rem 0; color: rgba(255,255,255,.72); transition: color .2s ease; }
+    .nav-u::after { content: ''; position: absolute; left: 0; right: 0; bottom: .2rem; height: 2px; border-radius: 2px;
+                    background: linear-gradient(90deg, #45b48b, #7ccfae); transform: scaleX(0); transform-origin: right center;
+                    transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+    .nav-u:hover, .nav-u:focus-visible, .nav-u.active { color: #fff; }
+    .nav-u:hover::after, .nav-u:focus-visible::after, .nav-u.active::after { transform: scaleX(1); transform-origin: left center; }
+    .nav-u:focus-visible { outline: none; }
+    @media (prefers-reduced-motion: reduce) { .nav-u::after { transition: none; } }
   `],
     template: `
     <!-- ============ Header ============ -->
-    <header class="sticky top-0 z-40 border-b border-white/5 bg-[#0b1828]/90 text-white backdrop-blur-md">
-      <div class="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-        <a routerLink="/" aria-label="FoleniChap"><fc-logo [light]="true" /></a>
-        <nav class="hidden items-center gap-8 text-sm font-medium text-white/75 md:flex" [attr.aria-label]="L('Menyu kuu', 'Main')">
-          <a href="#product-tour" class="transition hover:text-white">{{ L('Bidhaa', 'Products') }}</a>
+    <header class="sticky top-0 z-40 text-white backdrop-blur-xl transition-[background-color,box-shadow,border-color] duration-300"
+      [class]="scrolled() ? 'border-b border-white/10 bg-[#0b1828]/95 shadow-[0_10px_30px_-12px_rgba(0,0,0,.6)]' : 'border-b border-transparent bg-[#0b1828]'">
+      <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:h-[4.5rem]">
+        <a routerLink="/" aria-label="FoleniChap" class="shrink-0 transition hover:opacity-90"><fc-logo [light]="true" /></a>
+
+        <nav class="hidden items-center gap-7 text-[0.92rem] font-medium md:flex" [attr.aria-label]="L('Menyu kuu', 'Main')">
+          <a href="#product-tour" class="nav-u" [class.active]="active() === 'product-tour'" [attr.aria-current]="active() === 'product-tour' ? 'location' : null">{{ L('Bidhaa', 'Products') }}</a>
           <!-- Features dropdown: opens on hover and on keyboard focus -->
           <div class="group relative">
-            <button type="button" class="flex items-center gap-1 transition hover:text-white group-focus-within:text-white" aria-haspopup="true">
-              {{ L('Vipengele', 'Features') }}<fc-icon name="chevron-down" [size]="15" class="transition group-hover:rotate-180" />
+            <button type="button" class="nav-u flex items-center gap-1 group-focus-within:text-white" [class.active]="featuresActive()" aria-haspopup="true">
+              {{ L('Vipengele', 'Features') }}<fc-icon name="chevron-down" [size]="15" class="transition duration-300 group-hover:rotate-180" />
             </button>
-            <div class="invisible absolute left-1/2 top-full w-72 -translate-x-1/2 pt-3 opacity-0 transition group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
+            <div class="invisible absolute left-1/2 top-full w-[21rem] -translate-x-1/2 translate-y-1 pt-4 opacity-0 transition duration-200 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:visible group-hover:translate-y-0 group-hover:opacity-100">
               <div class="rounded-2xl border border-ink-200 bg-surface p-2 text-ink shadow-lift">
                 @for (f of featureMenu; track f.href) {
-                  <a [href]="f.href" class="flex items-start gap-3 rounded-xl p-3 hover:bg-ink-50">
-                    <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"><fc-icon [name]="f.icon" [size]="17" /></span>
-                    <span><span class="block text-sm font-semibold">{{ L(f.sw, f.en) }}</span><span class="block text-xs text-ink-500">{{ L(f.dsw, f.den) }}</span></span>
+                  <a [href]="f.href" class="group/item flex items-start gap-3 rounded-xl p-3 transition hover:bg-ink-50">
+                    <span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 transition group-hover/item:bg-brand-600 group-hover/item:text-white dark:bg-brand-500/15 dark:text-brand-300"><fc-icon [name]="f.icon" [size]="17" /></span>
+                    <span class="min-w-0 flex-1"><span class="block text-sm font-semibold">{{ L(f.sw, f.en) }}</span><span class="block text-xs text-ink-500">{{ L(f.dsw, f.den) }}</span></span>
+                    <fc-icon name="arrow-right" [size]="15" class="mt-1 -translate-x-1 text-brand-600 opacity-0 transition group-hover/item:translate-x-0 group-hover/item:opacity-100" />
                   </a>
                 }
               </div>
             </div>
           </div>
-          <a href="#pricing" class="transition hover:text-white">{{ L('Bei', 'Pricing') }}</a>
-          <a href="#contact" class="transition hover:text-white">{{ L('Mawasiliano', 'Contacts') }}</a>
+          @for (n of topNav; track n.id) {
+            <a [href]="'#' + n.id" class="nav-u" [class.active]="active() === n.id" [attr.aria-current]="active() === n.id ? 'location' : null">{{ L(n.sw, n.en) }}</a>
+          }
         </nav>
+
         <div class="flex items-center gap-2">
           <span class="hidden items-center gap-2 lg:flex"><fc-theme-toggle [onDark]="true" /><fc-lang-switch [onDark]="true" /></span>
-          <a routerLink="/login" class="btn hidden text-white/85 hover:bg-white/10 hover:text-white sm:inline-flex">{{ t('auth.login') }}</a>
-          <a routerLink="/register" class="btn bg-brand-500 text-white shadow-sm hover:bg-brand-400">{{ L('Anza sasa', 'Get started') }}</a>
+          <span class="mx-1 hidden h-6 w-px bg-white/15 lg:block" aria-hidden="true"></span>
+          <span class="hidden md:inline-flex"><a routerLink="/login" class="nav-u whitespace-nowrap px-2 text-[0.92rem] font-medium">{{ t('auth.login') }}</a></span>
+          <a routerLink="/register" class="group btn hidden h-10 whitespace-nowrap rounded-full bg-brand-500 px-5 sm:inline-flex text-white shadow-[0_8px_20px_-6px_rgba(32,154,112,.7)] hover:bg-brand-400">
+            {{ L('Anza bure', 'Start free') }}<fc-icon name="arrow-right" [size]="16" class="transition group-hover:translate-x-0.5" />
+          </a>
           <button type="button" class="btn-icon text-white hover:bg-white/10 hover:text-white md:hidden" (click)="menu.set(!menu())"
                   [attr.aria-expanded]="menu()" aria-controls="mobile-nav" [attr.aria-label]="L('Menyu', 'Menu')">
-            <fc-icon [name]="menu() ? 'x' : 'menu'" [size]="20" />
+            <fc-icon [name]="menu() ? 'x' : 'menu'" [size]="22" />
           </button>
         </div>
       </div>
+
+      <!-- reading progress -->
+      <div class="pointer-events-none absolute inset-x-0 bottom-0 h-[2px]" aria-hidden="true">
+        <div class="h-full origin-left bg-gradient-to-r from-brand-400 via-brand-300 to-accent-300 transition-transform duration-150" [style.transform]="'scaleX(' + progress() + ')'"></div>
+      </div>
+
       @if (menu()) {
-        <nav id="mobile-nav" class="animate-slide-in border-t border-white/10 px-4 pb-4 pt-2 md:hidden">
-          @for (n of mobileNav; track n.href) {
-            <a [href]="n.href" class="block rounded-lg px-3 py-2.5 text-sm font-medium text-white/80 hover:bg-white/10">{{ L(n.sw, n.en) }}</a>
-          }
-          <div class="mt-2 flex items-center gap-2 border-t border-white/10 px-3 pt-3"><fc-theme-toggle [onDark]="true" /><fc-lang-switch [onDark]="true" />
-            <a routerLink="/login" class="ml-auto text-sm font-medium text-white/80">{{ t('auth.login') }}</a></div>
+        <nav id="mobile-nav" class="animate-slide-in border-t border-white/10 bg-[#0b1828] px-4 pb-5 pt-3 md:hidden" [attr.aria-label]="L('Menyu', 'Menu')">
+          <ul class="space-y-1">
+            @for (n of mobileNav; track n.href) {
+              <li>
+                <a [href]="n.href" class="flex items-center justify-between rounded-xl px-4 py-3 text-[0.95rem] font-medium transition"
+                  [class]="active() === n.href.slice(1) ? 'bg-white/10 text-white' : 'text-white/75 hover:bg-white/5 hover:text-white'">
+                  <span class="flex items-center gap-3">
+                    <span class="h-5 w-[3px] rounded-full transition" [class]="active() === n.href.slice(1) ? 'bg-brand-400' : 'bg-transparent'"></span>{{ L(n.sw, n.en) }}
+                  </span>
+                  <fc-icon name="chevron-right" [size]="16" class="text-white/40" />
+                </a>
+              </li>
+            }
+          </ul>
+          <div class="mt-4 grid grid-cols-2 gap-2">
+            <a routerLink="/login" class="btn border border-white/20 text-white hover:bg-white/10">{{ t('auth.login') }}</a>
+            <a routerLink="/register" class="btn bg-brand-500 text-white hover:bg-brand-400">{{ L('Anza bure', 'Start free') }}</a>
+          </div>
+          <div class="mt-4 flex items-center justify-center gap-2 border-t border-white/10 pt-4"><fc-theme-toggle [onDark]="true" /><fc-lang-switch [onDark]="true" /></div>
         </nav>
       }
     </header>
@@ -373,7 +410,8 @@ const CONTACT = {
             <div class="grid grid-cols-[1.5fr_repeat(3,1fr)] gap-x-3">
               <!-- header row -->
               <div class="flex flex-col justify-center pb-6 pr-4">
-                <p class="eyebrow">{{ L('Bei za kisasa', 'Modern pricing') }}</p>
+                <p class="flex flex-wrap items-center gap-2"><span class="eyebrow">{{ L('Bei za kisasa', 'Modern pricing') }}</span>
+                  <span class="badge-warning"><fc-icon name="sparkles" [size]="12" />{{ L('Bei ya uzinduzi', 'Launch price') }}</span></p>
                 <h2 class="mt-2 text-3xl font-bold leading-tight tracking-tight lg:text-[2.6rem]">{{ L('Linganisha Bei', 'Pricing Comparison') }}</h2>
                 <p class="mt-3 text-sm text-ink-500">{{ L('Siku 14 bure na vipengele vyote vya Pro. Hakuna kadi.', '14 days free with every Pro feature. No card needed.') }}</p>
               </div>
@@ -416,7 +454,8 @@ const CONTACT = {
 
           <!-- mobile: stacked plan cards -->
           <div class="md:hidden">
-            <p class="eyebrow">{{ L('Bei za kisasa', 'Modern pricing') }}</p>
+            <p class="flex flex-wrap items-center gap-2"><span class="eyebrow">{{ L('Bei za kisasa', 'Modern pricing') }}</span>
+              <span class="badge-warning"><fc-icon name="sparkles" [size]="12" />{{ L('Bei ya uzinduzi', 'Launch price') }}</span></p>
             <h2 class="mt-2 text-3xl font-bold tracking-tight">{{ L('Linganisha Bei', 'Pricing Comparison') }}</h2>
             <div class="mt-8 space-y-5">
               @for (p of plans; track p.name; let j = $index) {
@@ -542,8 +581,8 @@ const CONTACT = {
             <p class="font-semibold text-white">{{ L(col.sw, col.en) }}</p>
             <ul class="mt-4 space-y-3 text-sm">
               @for (l of col.links; track l.en) {
-                <li>@if (l.route) { <a [routerLink]="l.route" class="transition hover:text-white">{{ L(l.sw, l.en) }}</a> }
-                    @else { <a [href]="l.href" class="transition hover:text-white">{{ L(l.sw, l.en) }}</a> }</li>
+                <li>@if (l.route) { <a [routerLink]="l.route" class="link-u hover:text-white">{{ L(l.sw, l.en) }}</a> }
+                    @else { <a [href]="l.href" class="link-u hover:text-white">{{ L(l.sw, l.en) }}</a> }</li>
               }
             </ul>
           </nav>
@@ -565,9 +604,8 @@ const CONTACT = {
         </div>
       </div>
 
-      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 border-t border-white/10 px-4 py-6 text-sm sm:flex-row sm:px-6">
+      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 border-t border-white/10 px-4 py-6 text-sm sm:px-6">
         <p>© {{ year }} FoleniChap. {{ L('Haki zote zimehifadhiwa.', 'All rights reserved.') }}</p>
-        <p class="text-white/50">{{ L('Malipo yanachakatwa na AzamPay · Imetengenezwa Tanzania', 'Payments processed by AzamPay · Made in Tanzania') }}</p>
       </div>
     </footer>
   `
@@ -579,9 +617,23 @@ export class LandingComponent implements OnInit {
   protected readonly L = (sw: string, en: string) => this.i18n.pick(sw, en);
   protected readonly open = signal(0);
   protected readonly menu = signal(false);
+  /** Header turns solid once the page is scrolled. */
+  protected readonly scrolled = signal(false);
+  /** 0..1 reading progress, drawn as a thin line under the header. */
+  protected readonly progress = signal(0);
+  /** Section currently in view, used to underline the matching menu item. */
+  protected readonly active = signal<string>('');
+  protected readonly featuresActive = computed(() => ['features', 'dashboard', 'security'].includes(this.active()));
+  protected readonly topNav = [
+    { id: 'industries', sw: 'Sekta', en: 'Industries' },
+    { id: 'pricing', sw: 'Bei', en: 'Pricing' },
+    { id: 'faq', sw: 'Maswali', en: 'FAQ' },
+    { id: 'contact', sw: 'Mawasiliano', en: 'Contact' }
+  ];
   protected readonly qr = signal<string | null>(null);
   protected readonly year = new Date().getFullYear();
   private readonly sanitizer = inject(DomSanitizer);
+  private readonly destroyRef = inject(DestroyRef);
   protected readonly contact = CONTACT;
   protected readonly enquiry = { name: '', business: '', type: 'Clinic', message: '' };
 
@@ -589,7 +641,10 @@ export class LandingComponent implements OnInit {
     // Keep router-driven anchor scrolls (back/forward, /#pricing links from other pages) clear of the sticky header.
     inject(ViewportScroller).setOffset([0, 72]);
     // Opening the page directly on /#section: jump there once the sections have rendered.
-    afterNextRender(() => { if (location.hash) this.scrollTo(location.hash.slice(1), false); });
+    afterNextRender(() => {
+      if (location.hash) this.scrollTo(location.hash.slice(1), false);
+      this.watchScroll();
+    });
   }
 
   /**
@@ -608,6 +663,29 @@ export class LandingComponent implements OnInit {
     // pushes the page down, so measuring before it collapses would land ~its height off target.
     this.menu.set(false);
     requestAnimationFrame(() => this.scrollTo(id, true));
+  }
+
+  /** Solid header + progress line on scroll, and scroll-spy so the menu underlines the section in view. */
+  private watchScroll(): void {
+    const onScroll = () => {
+      const y = window.scrollY;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      this.scrolled.set(y > 8);
+      this.progress.set(max > 0 ? Math.min(1, y / max) : 0);
+      if (y < 200) this.active.set('');
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    const ids = ['product-tour', 'features', 'dashboard', 'industries', 'how', 'security', 'pricing', 'faq', 'contact'];
+    const visible = new Map<string, number>();
+    const spy = new IntersectionObserver(entries => {
+      for (const e of entries) visible.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0);
+      let best = '', ratio = 0;
+      for (const id of ids) { const r = visible.get(id) ?? 0; if (r > ratio) { ratio = r; best = id; } }
+      if (best && window.scrollY >= 200) this.active.set(best);
+    }, { rootMargin: '-72px 0px -45% 0px', threshold: [0, 0.15, 0.35, 0.6] });
+    ids.forEach(id => { const el = document.getElementById(id); if (el) spy.observe(el); });
+    this.destroyRef.onDestroy(() => { window.removeEventListener('scroll', onScroll); spy.disconnect(); });
   }
 
   private scrollTo(id: string, smooth: boolean): boolean {
@@ -731,10 +809,10 @@ export class LandingComponent implements OnInit {
     { icon: 'globe', tsw: 'HTTPS kila mahali', ten: 'Encrypted everywhere', dsw: 'Mawasiliano yote yamesimbwa kwa TLS.', den: 'All traffic is encrypted with TLS.' }
   ];
 
-  // Starter & Pro mirror SubscriptionPlan.java / application.yml. Enterprise is sales-led (no self-serve price).
+  // Starter & Pro prices come from core/plans.ts (mirrors application.yml). Enterprise is sales-led (no self-serve price).
   protected readonly plans = [
-    { name: 'Starter', price: '35,000', featured: false },
-    { name: 'Pro', price: '75,000', featured: true },
+    { name: 'Starter', price: planPrice('STARTER'), featured: false },
+    { name: 'Pro', price: planPrice('PRO'), featured: true },
     { name: 'Enterprise', price: '', featured: false }
   ];
   protected readonly matrix: { sw: string; en: string; cells: Cell[] }[] = [

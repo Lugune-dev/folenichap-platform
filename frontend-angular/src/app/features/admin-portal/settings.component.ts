@@ -5,6 +5,7 @@ import * as QRCode from 'qrcode';
 import { API, toProblem } from '../../core/api';
 import { dateTime } from '../../core/format';
 import { I18nService } from '../../core/i18n.service';
+import { planPrice } from '../../core/plans';
 import { MobileProvider, ProfileView } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
 
@@ -85,7 +86,7 @@ import { IconComponent } from '../../shared/icon.component';
             <div class="mt-6 space-y-3 rounded-xl bg-ink-50 p-4">
               <p class="text-sm font-semibold">{{ i18n.isSw() ? 'Lipia usajili kwa simu' : 'Pay your subscription by mobile money' }}</p>
               <div class="grid grid-cols-2 gap-2">
-                <select class="input" [(ngModel)]="subPlan" [attr.aria-label]="i18n.isSw() ? 'Mpango' : 'Plan'"><option value="STARTER">Starter · 35,000</option><option value="PRO">Pro · 75,000</option></select>
+                <select class="input" [(ngModel)]="subPlan" [attr.aria-label]="i18n.isSw() ? 'Mpango' : 'Plan'"><option value="STARTER">Starter · {{ starterPrice }}</option><option value="PRO">Pro · {{ proPrice }}</option></select>
                 <select class="input" [(ngModel)]="subProvider" [attr.aria-label]="i18n.isSw() ? 'Mtandao' : 'Network'">
                   <option value="MPESA">M-Pesa</option><option value="TIGOPESA">Mixx by Yas</option><option value="AIRTEL">Airtel Money</option><option value="HALOPESA">HaloPesa</option>
                 </select>
@@ -101,6 +102,8 @@ import { IconComponent } from '../../shared/icon.component';
   `
 })
 export class SettingsComponent implements OnInit {
+  protected readonly starterPrice = planPrice('STARTER');
+  protected readonly proPrice = planPrice('PRO');
   private readonly http = inject(HttpClient);
   private readonly fb = inject(FormBuilder);
   private readonly toast = inject(ToastService);
